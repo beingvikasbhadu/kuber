@@ -44,7 +44,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return ContentService.createTextOutput('Kuber link is working. Paste this link into Kuber → Backup & export.')
+  return ContentService.createTextOutput('Kuber script version ' + VERSION + ' is working. Paste this link into Kuber → Backup & export.')
 }
 
 function push(ss, req) {
