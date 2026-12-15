@@ -1,4 +1,4 @@
-// Kuber — question bank for shop visits (Indore POS research).
+// Kuber — question bank for shop visits (POS research).
 // Every question is bilingual. `when` decides if it is shown (cross-questions).
 // Visit length: `core` = asked even in the 5-minute version, plain = 10–15 minute
 // version, `deep` = only in the 20+ minute version for very interested owners.
@@ -142,7 +142,7 @@ export const QUESTIONS = [
     id: 'open_status', section: 'open', type: 'single', core: true,
     en: 'Is this a good time to talk for 5–10 minutes?',
     hi: 'क्या आपके पास 5–10 मिनट हैं? आपके काम के बारे में कुछ बातें पूछनी थीं।',
-    tip: 'Introduce first: “Namaste, hum Indore ki dukaanon ke liye billing software bana rahe hain. Kuch bechne nahi aaye — bas samajhna hai aapka kaam kaise chalta hai.”',
+    tip: 'Introduce first: “Namaste, hum dukaanon ke liye ek billing software bana rahe hain. Kuch bechne nahi aaye — bas samajhna hai aapka kaam kaise chalta hai.”',
     options: [
       o('yes_now', 'Yes, talking now', 'हाँ, अभी बात कर सकते हैं'),
       o('busy_later', 'Busy — come back later', 'अभी व्यस्त — बाद में आना'),
@@ -729,7 +729,7 @@ export const QUESTIONS = [
   {
     id: 'sw_dine', section: 'type', type: 'single', when: sw,
     en: 'Do you also serve snacks or meals to eat here (chaat, thali…)?', hi: 'क्या यहाँ बैठकर खाने का (चाट, नाश्ता, थाली) भी है?',
-    tip: 'Many Indore sweet shops are half restaurant — then they also need KOT and tables.',
+    tip: 'Many sweet shops are half restaurant — then they also need KOT and tables.',
     options: [o('yes', 'Yes', 'हाँ'), o('counter', 'Only standing counter snacks', 'सिर्फ़ खड़े होकर नाश्ता'), o('no', 'No', 'नहीं')],
   },
   {

@@ -1,7 +1,7 @@
 {
   "name": "Kuber — Shop visits",
   "short_name": "Kuber",
-  "description": "Shop visit assistant for Indore",
+  "description": "Shop visit assistant for restaurants, cafes and sweet shops",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

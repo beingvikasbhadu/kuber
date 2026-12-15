@@ -1,6 +1,6 @@
 # Kuber — shop visit assistant
 
-A small offline web app for interviewing restaurant, cafe and sweet-shop owners in Indore about their billing.
+A small offline web app for interviewing restaurant, cafe and sweet-shop owners about their billing.
 
 - Bilingual questions (Hindi + English) with follow-ups that depend on earlier answers
 - Handles busy or absent owners, staff instead of the owner, and visits that end early

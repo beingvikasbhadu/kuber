@@ -157,7 +157,7 @@ function home() {
   <header class="hero">
     <div class="hero-top">
       <div class="logo" aria-hidden="true">कु</div>
-      <div><h1>Kuber <span>कुबेर</span></h1><p>Shop visit assistant · Indore</p></div>
+      <div><h1>Kuber <span>कुबेर</span></h1><p>Shop visit assistant${db.prefs.city ? ' · ' + esc(db.prefs.city) : ''}</p></div>
     </div>
     <div class="stats">
       <div><b>${vs.filter((v) => isToday(v.createdAt)).length}</b><span>Today</span></div>
@@ -203,7 +203,15 @@ function visitCard(v) {
 }
 
 // ---------- setup
-const AREAS = ['Vijay Nagar', 'Palasia', 'Old Palasia', 'New Palasia', 'Rajwada', 'Sarafa', 'Chappan Dukan', 'Bhawarkua', 'Sapna Sangeeta', 'MG Road', 'AB Road', 'Annapurna', 'Sudama Nagar', 'Khajrana', 'Bengali Square', 'Scheme 54', 'Scheme 78', 'Nipania', 'Rajendra Nagar', 'Malharganj', 'Sindhi Colony', 'Saket', 'Geeta Bhawan', 'Tilak Nagar', 'Mhow Naka', 'Navlakha', 'LIG Square', 'Rau', 'Bicholi Mardana', 'Super Corridor', 'Silicon City', 'Kanadia Road', 'Musakhedi', 'Pardesipura', 'Jawahar Marg', 'Sneh Nagar']
+const INDORE_AREAS = ['Vijay Nagar', 'Palasia', 'Old Palasia', 'New Palasia', 'Rajwada', 'Sarafa', 'Chappan Dukan', 'Bhawarkua', 'Sapna Sangeeta', 'MG Road', 'AB Road', 'Annapurna', 'Sudama Nagar', 'Khajrana', 'Bengali Square', 'Scheme 54', 'Scheme 78', 'Nipania', 'Rajendra Nagar', 'Malharganj', 'Sindhi Colony', 'Saket', 'Geeta Bhawan', 'Tilak Nagar', 'Mhow Naka', 'Navlakha', 'LIG Square', 'Rau', 'Bicholi Mardana', 'Super Corridor', 'Silicon City', 'Kanadia Road', 'Musakhedi', 'Pardesipura', 'Jawahar Marg', 'Sneh Nagar']
+const cityKey = (c) => (c ?? '').trim().toLowerCase()
+function areasFor(city) {
+  const k = cityKey(city)
+  const used = [...db.visits.map((v) => [v.shop.city, v.shop.area]), ...db.plan.map((p) => [p.city, p.area])]
+    .filter(([c, a]) => a && (!k || cityKey(c) === k)).map(([, a]) => a)
+  return [...new Set([...used, ...(k === 'indore' ? INDORE_AREAS : [])])]
+}
+const knownCities = () => [...new Set([...db.visits.map((v) => v.shop.city), ...db.plan.map((p) => p.city)].filter(Boolean))]
 
 function setup() {
   const s = ui.setup
@@ -216,9 +224,14 @@ function setup() {
     </div>
     <label class="lbl" for="sname">Shop name <small>दुकान का नाम</small></label>
     <input id="sname" class="inp" value="${esc(s.name)}" data-in="setup" data-k="name" placeholder="e.g. Shree Ganesh Mishthan" autocomplete="off" ${s.name ? '' : 'data-autofocus'}>
-    <label class="lbl" for="sarea">Area <small>इलाका · optional</small></label>
-    <input id="sarea" class="inp" value="${esc(s.area)}" data-in="setup" data-k="area" list="areas" placeholder="e.g. Vijay Nagar" autocomplete="off">
-    <datalist id="areas">${AREAS.map((a) => `<option value="${a}">`).join('')}</datalist>
+    <div class="two">
+      <div><label class="lbl" for="scity">City <small>शहर</small></label>
+      <input id="scity" class="inp" value="${esc(s.city)}" data-in="setup" data-k="city" list="cities" placeholder="e.g. Jaipur" autocomplete="off">
+      <datalist id="cities">${knownCities().map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>
+      <div><label class="lbl" for="sarea">Area <small>इलाका</small></label>
+      <input id="sarea" class="inp" value="${esc(s.area)}" data-in="setup" data-k="area" list="areas" placeholder="optional" autocomplete="off">
+      <datalist id="areas">${areasFor(s.city).map((a) => `<option value="${esc(a)}">`).join('')}</datalist></div>
+    </div>
     <label class="lbl">Talking to <small>किससे बात · optional</small></label>
     <div class="chips">${chips(RESPONDENTS, 'respondent')}</div>
     <label class="lbl">Owner’s language <small>भाषा · optional</small></label>
@@ -470,7 +483,8 @@ function plan() {
     ${f ? `<section class="card form">
       <label class="lbl">Shop name</label><input class="inp" data-in="plan" data-k="name" value="${esc(f.name)}" data-autofocus>
       <label class="lbl">Type</label><div class="chips">${SHOP_TYPES.map((t) => `<button class="chip ${f.type === t.v ? 'on' : ''}" data-act="planpick" data-v="${t.v}">${t.icon} ${esc(t.en)}</button>`).join('')}</div>
-      <label class="lbl">Area</label><input class="inp" data-in="plan" data-k="area" value="${esc(f.area)}" list="areas2"><datalist id="areas2">${AREAS.map((a) => `<option value="${a}">`).join('')}</datalist>
+      <label class="lbl">City</label><input class="inp" data-in="plan" data-k="city" value="${esc(f.city)}" list="cities2" placeholder="e.g. Jaipur"><datalist id="cities2">${knownCities().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+      <label class="lbl">Area</label><input class="inp" data-in="plan" data-k="area" value="${esc(f.area)}" list="areas2"><datalist id="areas2">${areasFor(db.prefs.city).map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
       <label class="lbl">Note (who you know there, timing…)</label><input class="inp" data-in="plan" data-k="note" value="${esc(f.note)}">
       <div class="actions"><button class="ghost-btn" data-act="plancancel">Cancel</button><button class="primary" data-act="plansave">Add to list</button></div>
     </section>` : ''}
@@ -484,7 +498,7 @@ const planRow = (p) => `<div class="place ${p.done ? 'faded' : ''}">
   <div class="pbody"><b>${esc(p.name)}</b><small>${esc(typeOf(p.type).en)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>
   <div class="pact">
     ${p.done ? '<span class="ok">✓</span>' : `<button class="mini primary" data-act="pstart" data-id="${p.id}">Visit</button>`}
-    ${p.lat ? `<a class="mini" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}" target="_blank" rel="noopener">Go</a>` : `<a class="mini" href="https://www.google.com/maps/search/${encodeURIComponent(p.name + ' ' + (p.area ?? '') + ' Indore')}" target="_blank" rel="noopener">Map</a>`}
+    ${p.lat ? `<a class="mini" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}" target="_blank" rel="noopener">Go</a>` : `<a class="mini" href="https://www.google.com/maps/search/${encodeURIComponent([p.name, p.area, p.city || db.prefs.city].filter(Boolean).join(' '))}" target="_blank" rel="noopener">Map</a>`}
     <button class="mini" data-act="pdel" data-id="${p.id}" aria-label="Remove">×</button>
   </div></div>`
 
@@ -606,7 +620,7 @@ function data() {
 }
 
 function csvHeader() {
-  const cols = ['Visit ID', 'Date', 'Visited by', 'Status', 'Ended because', 'Shop', 'Type', 'Area', 'Latitude', 'Longitude', 'Talked to', 'Language', 'Mode', 'Priority', 'Score', 'Need', 'Fit', 'Ready', 'Why']
+  const cols = ['Visit ID', 'Date', 'Visited by', 'Status', 'Ended because', 'Shop', 'Type', 'City', 'Area', 'Latitude', 'Longitude', 'Talked to', 'Language', 'Mode', 'Priority', 'Score', 'Need', 'Fit', 'Ready', 'Why']
   for (const q of QUESTIONS) {
     if (q.type === 'grid') q.items.filter((it) => it.v !== 'none').forEach((it) => cols.push(`${q.id}.${it.v} — ${it.en}`))
     else cols.push(`${q.id} — ${q.en}`)
@@ -617,7 +631,7 @@ function csvHeader() {
 const sheetDate = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 function csvRow(v, dateFmt = (ts) => new Date(ts).toLocaleString('en-IN')) {
   const c = ctxOf(v)
-  const r = [v.id, dateFmt(v.createdAt), v.by || db.prefs.by || '', v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
+  const r = [v.id, dateFmt(v.createdAt), v.by || db.prefs.by || '', v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.city ?? '', v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
     RESPONDENTS.find((x) => x.v === v.respondent)?.en ?? '', LANGS.find((x) => x.v === v.language)?.en ?? '', c.mode]
   const sc = scoreOf(v)
   r.push(sc ? sc.label : '', sc?.total ?? '', sc?.need ?? '', sc?.fit ?? '', sc?.ready ?? '', sc?.why.join('; ') ?? '')
@@ -697,7 +711,7 @@ function finish() {
 }
 
 function newVisit(prefill = {}) {
-  ui.setup = { type: '', name: '', area: '', respondent: '', language: '', lat: null, lon: null, osm: null, planId: null, ...prefill }
+  ui.setup = { type: '', name: '', city: db.prefs.city ?? '', area: '', respondent: '', language: '', lat: null, lon: null, osm: null, planId: null, ...prefill }
   go('setup')
 }
 
@@ -714,9 +728,10 @@ const actions = {
     const s = ui.setup
     const err = !s.type ? 'Choose the shop type.' : !s.name.trim() ? 'Enter the shop name.' : ''
     if (err) { document.getElementById('setup-err').textContent = err; return }
+    if (s.city.trim()) db.prefs.city = s.city.trim()
     const v = {
       id: uid(), createdAt: Date.now(), updatedAt: Date.now(), status: 'in_progress',
-      shop: { name: s.name.trim(), type: s.type, area: s.area.trim(), lat: s.lat, lon: s.lon, osm: s.osm },
+      shop: { name: s.name.trim(), type: s.type, city: s.city.trim(), area: s.area.trim(), lat: s.lat, lon: s.lon, osm: s.osm },
       respondent: s.respondent, language: s.language, primary: s.language === 'english' ? 'en' : 'hi',
       answers: {}, cur: 'open_status', planId: s.planId, by: db.prefs.by ?? '',
     }
@@ -787,19 +802,20 @@ const actions = {
   nstart: (d) => { const p = ui.near.list.find((x) => x.osm === d.osm); newVisit({ name: p.name, type: p.type === 'other' ? '' : p.type, lat: p.lat, lon: p.lon, osm: p.osm }) },
   nplan: (d) => {
     const p = ui.near.list.find((x) => x.osm === d.osm)
-    db.plan.push({ id: uid(), name: p.name, type: p.type, area: '', note: '', lat: p.lat, lon: p.lon, osm: p.osm, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
+    db.plan.push({ id: uid(), name: p.name, type: p.type, city: db.prefs.city ?? '', area: '', note: '', lat: p.lat, lon: p.lon, osm: p.osm, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
     save(); toast('Added to your to-visit list'); ui.keepScroll = true; render()
   },
-  planadd: () => { ui.planForm = { name: '', type: '', area: '', note: '' }; render() },
+  planadd: () => { ui.planForm = { name: '', type: '', city: db.prefs.city ?? '', area: '', note: '' }; render() },
   planpick: (d) => { ui.planForm.type = d.v; ui.keepScroll = true; render() },
   plancancel: () => { ui.planForm = null; render() },
   plansave: () => {
     const f = ui.planForm
     if (!f.name.trim()) return toast('Enter the shop name')
-    db.plan.push({ id: uid(), name: f.name.trim(), type: f.type || 'other', area: f.area.trim(), note: f.note.trim(), lat: null, lon: null, osm: null, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
-    save(); ui.planForm = { name: '', type: f.type, area: f.area, note: '' }; toast('Added ✓ Add the next one'); render()
+    if (f.city.trim()) db.prefs.city = f.city.trim()
+    db.plan.push({ id: uid(), name: f.name.trim(), type: f.type || 'other', city: f.city.trim(), area: f.area.trim(), note: f.note.trim(), lat: null, lon: null, osm: null, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
+    save(); ui.planForm = { name: '', type: f.type, city: f.city, area: f.area, note: '' }; toast('Added ✓ Add the next one'); render()
   },
-  pstart: (d) => { const p = db.plan.find((x) => x.id === d.id); newVisit({ name: p.name, type: p.type === 'other' ? '' : p.type, area: p.area, lat: p.lat, lon: p.lon, osm: p.osm, planId: p.id }) },
+  pstart: (d) => { const p = db.plan.find((x) => x.id === d.id); newVisit({ name: p.name, type: p.type === 'other' ? '' : p.type, city: p.city || db.prefs.city || '', area: p.area, lat: p.lat, lon: p.lon, osm: p.osm, planId: p.id }) },
   pdel: (d) => {
     db.plan = db.plan.filter((x) => x.id !== d.id)
     if (sync.planSent[d.id]) { sync.planDeleted.push(d.id); delete sync.planSent[d.id]; saveSync() }
@@ -932,8 +948,8 @@ function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync))
 
 const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 0).toString(36) }
 const visitHash = (v) => hashOf(JSON.stringify(v))
-const PLAN_HEAD = ['Plan ID', 'Shop', 'Type', 'Area', 'Note', 'Status', 'Added by', 'Added on', 'Latitude', 'Longitude']
-const planSheetRow = (p) => [p.id, p.name, typeOf(p.type).en, p.area ?? '', p.note ?? '', p.done ? 'Visited' : '', p.by || db.prefs.by || '', sheetDate(p.createdAt), p.lat ?? '', p.lon ?? '']
+const PLAN_HEAD = ['Plan ID', 'Shop', 'Type', 'City', 'Area', 'Note', 'Status', 'Added by', 'Added on', 'Latitude', 'Longitude']
+const planSheetRow = (p) => [p.id, p.name, typeOf(p.type).en, p.city ?? '', p.area ?? '', p.note ?? '', p.done ? 'Visited' : '', p.by || db.prefs.by || '', sheetDate(p.createdAt), p.lat ?? '', p.lon ?? '']
 const plansToSend = () => db.plan.filter((p) => sync.planSent[p.id] !== visitHash(p))
 const waiting = () => db.visits.filter((v) => sync.sent[v.id] !== visitHash(v)).length + sync.deleted.length + plansToSend().length + sync.planDeleted.length
 
