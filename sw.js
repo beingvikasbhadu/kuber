@@ -1,5 +1,5 @@
 // Kuber offline cache: the app works with no internet once opened.
-const CACHE = 'kuber-v7'
+const CACHE = 'kuber-v8'
 const SHELL = ['./', './index.html', './style.css', './app.js', './questions.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png']
 
 self.addEventListener('install', (e) => {
