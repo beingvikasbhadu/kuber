@@ -15,10 +15,15 @@ function load() {
   return { visits: [], plan: [], prefs: { primary: 'hi' } }
 }
 let db = load()
+const SYNC_KEY = 'kuber.sync'
+const SYNC0 = { url: '', key: '', name: '', sent: {}, deleted: [], planSent: '', last: 0, err: '' }
+let sync = { ...SYNC0 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)) } catch { toast('⚠️ Could not save — please export a backup now') }
+  scheduleSync()
 }
 navigator.storage?.persist?.().catch(() => {})
+try { sync = { ...SYNC0, ...JSON.parse(localStorage.getItem(SYNC_KEY)) } } catch {}
 
 const ui = {
   screen: 'home', vid: null, sheet: null, noteOpen: false, advancing: false,
@@ -159,6 +164,7 @@ function home() {
       <div><b>${hot}</b><span>Hot leads</span></div>
       <div><b>${due.length}</b><span>Follow-ups</span></div>
     </div>
+    ${syncBadge()}
     <button class="cta" data-act="newvisit">＋ Start a visit <small>नई विज़िट शुरू करें</small></button>
   </header>
   <main class="wrap">
@@ -578,8 +584,9 @@ function insights() {
 function data() {
   return `${topbar('Backup & export')}
   <main class="wrap">
+    ${syncCard()}
     <section class="card">
-      <h3>Your data stays on this phone</h3>
+      <h3>Files & backup</h3>
       <p class="hint">${db.visits.length} visits · ${db.plan.length} planned shops. Export after every visit day, so nothing is lost if the phone is reset.</p>
       <div class="stack">
         <button class="primary big" data-act="csv">📄 Export for Excel / Google Sheets</button>
@@ -592,33 +599,39 @@ function data() {
     <section class="card">
       <h3>Danger zone</h3>
       <button class="link danger" data-act="wipe">Delete all data on this phone</button>
+      ${sync.url ? '<p class="hint">Your Google Sheet copy is not touched.</p>' : ''}
     </section>
   </main>`
 }
 
-function csvText() {
+function csvHeader() {
   const cols = ['Visit ID', 'Date', 'Status', 'Ended because', 'Shop', 'Type', 'Area', 'Latitude', 'Longitude', 'Talked to', 'Language', 'Mode', 'Priority', 'Score', 'Need', 'Fit', 'Ready', 'Why']
   for (const q of QUESTIONS) {
     if (q.type === 'grid') q.items.filter((it) => it.v !== 'none').forEach((it) => cols.push(`${q.id}.${it.v} — ${it.en}`))
     else cols.push(`${q.id} — ${q.en}`)
   }
   cols.push('Question notes')
+  return cols
+}
+const sheetDate = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
+function csvRow(v, dateFmt = (ts) => new Date(ts).toLocaleString('en-IN')) {
+  const c = ctxOf(v)
+  const r = [v.id, dateFmt(v.createdAt), v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
+    RESPONDENTS.find((x) => x.v === v.respondent)?.en ?? '', LANGS.find((x) => x.v === v.language)?.en ?? '', c.mode]
+  const sc = scoreOf(v)
+  r.push(sc ? sc.label : '', sc?.total ?? '', sc?.need ?? '', sc?.fit ?? '', sc?.ready ?? '', sc?.why.join('; ') ?? '')
+  for (const q of QUESTIONS) {
+    const x = v.answers[q.id]
+    if (q.type === 'grid') q.items.filter((it) => it.v !== 'none').forEach((it) => r.push(x?.s === 'ok' && x.v[it.v] != null ? q.levels.find((l) => l.v === x.v[it.v])?.en : x && x.s !== 'ok' ? STATUS_TXT[x.s] : ''))
+    else r.push(answerText(q, x))
+  }
+  r.push(QUESTIONS.filter((q) => v.answers[q.id]?.note).map((q) => `${q.id}: ${v.answers[q.id].note}`).join(' | '))
+  return r
+}
+function csvText() {
   const cell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`
-  const rows = db.visits.map((v) => {
-    const c = ctxOf(v)
-    const r = [v.id, new Date(v.createdAt).toLocaleString('en-IN'), v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
-      RESPONDENTS.find((x) => x.v === v.respondent)?.en ?? '', LANGS.find((x) => x.v === v.language)?.en ?? '', c.mode]
-    const sc = scoreOf(v)
-    r.push(sc ? sc.label : '', sc?.total ?? '', sc?.need ?? '', sc?.fit ?? '', sc?.ready ?? '', sc?.why.join('; ') ?? '')
-    for (const q of QUESTIONS) {
-      const x = v.answers[q.id]
-      if (q.type === 'grid') q.items.filter((it) => it.v !== 'none').forEach((it) => r.push(x?.s === 'ok' && x.v[it.v] != null ? q.levels.find((l) => l.v === x.v[it.v])?.en : x && x.s !== 'ok' ? STATUS_TXT[x.s] : ''))
-      else r.push(answerText(q, x))
-    }
-    r.push(QUESTIONS.filter((q) => v.answers[q.id]?.note).map((q) => `${q.id}: ${v.answers[q.id].note}`).join(' | '))
-    return r.map(cell).join(',')
-  })
-  return '﻿' + [cols.map(cell).join(','), ...rows].join('\r\n')
+  const rows = db.visits.map((v) => csvRow(v).map(cell).join(','))
+  return '\ufeff' + [csvHeader().map(cell).join(','), ...rows].join('\r\n')
 }
 const stamp = () => new Date().toISOString().slice(0, 10)
 function download(blob, name) {
@@ -763,7 +776,9 @@ const actions = {
   delvisit: () => {
     const v = getV()
     if (!confirm(`Delete the visit to ${v.shop.name}? This cannot be undone.`)) return
-    db.visits = db.visits.filter((x) => x.id !== v.id); save(); go('home')
+    db.visits = db.visits.filter((x) => x.id !== v.id)
+    if (sync.sent[v.id]) { sync.deleted.push(v.id); delete sync.sent[v.id]; saveSync() }
+    save(); go('home')
   },
   nradius: (d) => { ui.near.radius = Number(d.v); ui.keepScroll = true; render() },
   nfilter: (d) => { ui.near.filter = d.v; ui.keepScroll = true; render() },
@@ -793,6 +808,35 @@ const actions = {
   },
   json: () => download(new Blob([JSON.stringify({ app: 'kuber', version: 1, exportedAt: new Date().toISOString(), ...db })], { type: 'application/json' }), `kuber-backup-${stamp()}.json`),
   import: () => document.getElementById('importfile').click(),
+  syncconnect: async () => {
+    const f = ui.syncForm
+    const url = f.url.trim(), key = f.key.trim()
+    const err = !/^https?:\/\/\S+\/exec(\?.*)?$/.test(url) ? 'Paste the Web app link — it ends with /exec' : !key ? 'Enter the secret word from the script' : ''
+    if (err) { f.err = err; ui.keepScroll = true; return render() }
+    f.err = ''; f.busy = true; ui.keepScroll = true; render()
+    try {
+      const r = await sheetCall({ action: 'ping' }, { url, key })
+      Object.assign(sync, { url, key, sent: {}, planSent: '', deleted: [], err: '', last: 0, name: r.sheet ?? '' })
+      saveSync(); ui.syncForm = null
+      toast(`Connected to “${r.sheet}” ✓ Saving your visits…`)
+      go('data'); syncNow(true)
+    } catch (e) { f.err = e.message; f.busy = false; ui.keepScroll = true; render() }
+  },
+  syncnow: () => syncNow(true),
+  syncpull: async () => {
+    if (!confirm('Bring visits from your Google Sheet into this phone? Newer copies win; nothing is deleted.')) return
+    toast('Restoring from Google Sheet…')
+    try {
+      const d = await sheetCall({ action: 'pull' })
+      const added = mergeIn(d)
+      toast(`Restored ✓ ${added} visit${added === 1 ? '' : 's'} added/updated`); go('home')
+    } catch (e) { toast('Restore failed: ' + e.message) }
+  },
+  syncoff: () => {
+    if (!confirm('Turn off auto-save? Visits already in the sheet stay there.')) return
+    sync = { ...SYNC0 }; saveSync(); ui.keepScroll = true; render()
+  },
+  synchelp: () => { ui.syncHelp = !ui.syncHelp; ui.keepScroll = true; render() },
   wipe: () => {
     if (!confirm('Delete ALL visits and plans on this phone?')) return
     if (prompt('Type DELETE to confirm') !== 'DELETE') return
@@ -814,6 +858,7 @@ app.addEventListener('input', (e) => {
   if (k === 'query') { ui.query = el.value; const pos = el.selectionStart; render(); const s = app.querySelector('.search'); s?.focus(); s?.setSelectionRange(pos, pos); return }
   if (k === 'setup') { ui.setup[el.dataset.k] = el.value; return }
   if (k === 'plan') { ui.planForm[el.dataset.k] = el.value; return }
+  if (k === 'sync') { ui.syncForm[el.dataset.k] = el.value; return }
   const v = getV(); const { q } = currentQ(v)
   if (k === 'note') { setAns(q.id, { note: el.value, s: v.answers[q.id]?.s ?? 'noted' }); return }
   if (k === 'other') { setAns(q.id, { other: el.value }); return }
@@ -841,13 +886,8 @@ app.addEventListener('change', async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text())
     if (!['kuber', 'khushi'].includes(d.app) || !Array.isArray(d.visits)) throw new Error('Not a Kuber backup file')
-    const byId = new Map(db.visits.map((v) => [v.id, v]))
-    let added = 0
-    for (const v of d.visits) { const cur = byId.get(v.id); if (!cur || v.updatedAt > cur.updatedAt) { byId.set(v.id, v); added++ } }
-    db.visits = [...byId.values()]
-    const pIds = new Set(db.plan.map((p) => p.id))
-    for (const p of d.plan ?? []) if (!pIds.has(p.id)) db.plan.push(p)
-    save(); toast(`Restored ✓ ${added} visit${added === 1 ? '' : 's'} added/updated`); go('home')
+    const added = mergeIn(d)
+    toast(`Restored ✓ ${added} visit${added === 1 ? '' : 's'} added/updated`); go('home')
   } catch (err) { toast('Restore failed: ' + err.message) }
 })
 
@@ -858,6 +898,162 @@ app.addEventListener('keydown', (e) => {
 
 // Every change is saved immediately. If another tab changes the data, reload it here
 // so an old copy never overwrites newer visits.
-window.addEventListener('storage', (e) => { if (e.key === KEY) { db = load(); render() } })
+window.addEventListener('storage', (e) => {
+  if (e.key === KEY) { db = load(); render() }
+  if (e.key === SYNC_KEY) { sync = loadSync(); updateBadge() }
+})
+
+// ---------------------------------------------------------------- google sheet auto-save
+// Every visit is first saved on the phone. When there is internet, changed visits are
+// copied to the user's own Google Sheet (see sheet-script.gs). A visit counts as
+// "waiting" until the sheet has the exact version that is on the phone.
+function loadSync() {
+  try { return { ...SYNC0, ...JSON.parse(localStorage.getItem(SYNC_KEY)) } } catch { return { ...SYNC0 } }
+}
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)) } catch {} }
+
+const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 0).toString(36) }
+const visitHash = (v) => hashOf(JSON.stringify(v))
+const PLAN_HEAD = ['Plan ID', 'Shop', 'Type', 'Area', 'Note', 'Visited', 'Added on', 'Latitude', 'Longitude', 'Raw data (do not edit)']
+const planHash = () => hashOf(JSON.stringify(db.plan))
+const waiting = () => db.visits.filter((v) => sync.sent[v.id] !== visitHash(v)).length + sync.deleted.length + (planHash() !== sync.planSent && db.plan.length ? 1 : 0)
+
+async function sheetCall(body, to = sync) {
+  const ctrl = new AbortController()
+  const t = setTimeout(() => ctrl.abort(), 45_000)
+  let r
+  try {
+    r = await fetch(to.url, { method: 'POST', body: JSON.stringify({ ...body, key: to.key }), signal: ctrl.signal })
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'Google took too long — will retry' : navigator.onLine ? 'Could not reach the sheet — check the link and that access is “Anyone”' : 'No internet')
+  } finally { clearTimeout(t) }
+  const j = await r.json().catch(() => null)
+  if (!j) throw new Error('Unexpected reply — check the link and that access is “Anyone”')
+  if (!j.ok) throw new Error(j.error === 'wrong secret' ? 'Secret word does not match the script' : j.error || 'Sheet error')
+  return j
+}
+
+let syncing = false
+let syncTimer = null
+function scheduleSync() {
+  if (!sync.url) return
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => syncNow(), 4000)
+}
+async function syncNow(manual = false) {
+  clearTimeout(syncTimer)
+  if (!sync.url || syncing) return
+  if (!navigator.onLine) { if (manual) toast('No internet — visits will save when you are back online'); updateBadge(); return }
+  syncing = true; updateBadge()
+  try {
+    for (let round = 0; round < 50; round++) {
+      const todo = db.visits.filter((v) => sync.sent[v.id] !== visitHash(v))
+      const ph = planHash()
+      const needPlan = ph !== sync.planSent
+      if (!todo.length && !sync.deleted.length && !needPlan) break
+      const batch = todo.slice(0, 15).map((v) => ({ v, h: visitHash(v) }))
+      const deleted = [...sync.deleted]
+      await sheetCall({
+        action: 'push',
+        header: csvHeader(),
+        visits: batch.map(({ v }) => ({ id: v.id, row: csvRow(v, sheetDate), raw: JSON.stringify(v) })),
+        deleted,
+        plan: needPlan ? { header: PLAN_HEAD, rows: db.plan.map((p) => [p.id, p.name, typeOf(p.type).en, p.area ?? '', p.note ?? '', p.done ? 'Yes' : '', sheetDate(p.createdAt), p.lat ?? '', p.lon ?? '', JSON.stringify(p)]) } : null,
+      })
+      for (const { v, h } of batch) sync.sent[v.id] = h
+      sync.deleted = sync.deleted.filter((id) => !deleted.includes(id))
+      if (needPlan) sync.planSent = ph
+      sync.last = Date.now(); sync.err = ''
+      saveSync()
+    }
+    if (manual) toast('Saved to Google Sheet ✓')
+  } catch (e) {
+    sync.err = e.message; saveSync()
+    if (manual) toast('Not saved: ' + e.message)
+  } finally {
+    syncing = false
+    updateBadge()
+    if (ui.screen === 'data' && !ui.syncForm) { ui.keepScroll = true; render() }
+  }
+}
+
+function ago(ts) {
+  const m = Math.round((Date.now() - ts) / 60_000)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} hr ago` : fmtTS(ts)
+}
+function syncStatus() {
+  if (!sync.url) return { cls: 'off', text: 'Auto-save to Google Sheet is off · Turn on ›' }
+  const n = waiting()
+  if (syncing) return { cls: 'busy', text: '☁️ Saving to Google Sheet…' }
+  if (!n) return { cls: 'ok', text: `✓ All saved to Google Sheet${sync.last ? ' · ' + ago(sync.last) : ''}` }
+  if (!navigator.onLine) return { cls: 'wait', text: `☁️ ${n} waiting — will save when online` }
+  if (sync.err) return { cls: 'err', text: `⚠️ ${n} not saved to sheet · tap to see why` }
+  return { cls: 'wait', text: `☁️ ${n} waiting to save…` }
+}
+function syncBadge() {
+  const s = syncStatus()
+  return `<button class="syncbadge ${s.cls}" id="syncbadge" data-act="go" data-to="data">${esc(s.text)}</button>`
+}
+function updateBadge() {
+  const el = document.getElementById('syncbadge')
+  if (el) el.outerHTML = syncBadge()
+}
+
+function syncCard() {
+  if (sync.url) {
+    const s = syncStatus()
+    return `<section class="card">
+      <h3>☁️ Auto-save to Google Sheet <span class="pill green">On</span></h3>
+      <p class="hint">Saving to “${esc(sync.name || 'your sheet')}”. Every change is copied a few seconds after you make it, whenever there is internet.</p>
+      <p class="syncline ${s.cls}">${esc(s.text.replace(' · tap to see why', ''))}</p>
+      ${sync.err && waiting() ? `<p class="hint warn">Last try: ${esc(sync.err)}</p>` : ''}
+      <div class="stack">
+        <button class="primary big" data-act="syncnow" ${syncing ? 'disabled' : ''}>${syncing ? 'Saving…' : '☁️ Save now'}</button>
+        <button class="ghost-btn" data-act="syncpull">⤵️ Restore visits from the sheet</button>
+      </div>
+      <button class="link" data-act="syncoff">Turn off auto-save</button>
+    </section>`
+  }
+  const f = (ui.syncForm ??= { url: '', key: '', err: '', busy: false })
+  return `<section class="card">
+    <h3>☁️ Auto-save to Google Sheet</h3>
+    <p class="hint">Every visit gets copied to your own Google Sheet whenever there is internet. If you lose the phone, your data is safe.</p>
+    <label class="lbl">Web app link</label>
+    <input class="inp" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(f.url)}" data-in="sync" data-k="url" autocomplete="off">
+    <label class="lbl">Secret word</label>
+    <input class="inp" type="text" placeholder="Same word as in the script" value="${esc(f.key)}" data-in="sync" data-k="key" autocomplete="off" autocapitalize="off" spellcheck="false">
+    ${f.err ? `<p class="hint warn">${esc(f.err)}</p>` : ''}
+    <button class="primary big" data-act="syncconnect" ${f.busy ? 'disabled' : ''}>${f.busy ? 'Checking…' : 'Connect & test'}</button>
+    <button class="link" data-act="synchelp">${ui.syncHelp ? 'Hide steps' : 'How do I get the link?'}</button>
+    ${ui.syncHelp ? `<ol class="steps">
+      <li>On a laptop, create a new Google Sheet.</li>
+      <li><b>Extensions → Apps Script</b>. Delete what is there and paste the Kuber script.</li>
+      <li>Change <code>PUT-YOUR-SECRET-WORD-HERE</code> to your own secret word. Click 💾 Save.</li>
+      <li><b>Deploy → New deployment</b> → ⚙️ <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy, then allow access.</li>
+      <li>Copy the <b>Web app</b> link (ends in /exec), send it to your phone, paste it above with the secret word.</li>
+    </ol>` : ''}
+  </section>`
+}
+
+function mergeIn(d) {
+  const byId = new Map(db.visits.map((v) => [v.id, v]))
+  let added = 0
+  for (const v of d.visits ?? []) {
+    if (!v?.id) continue
+    const cur = byId.get(v.id)
+    if (!cur || v.updatedAt > cur.updatedAt) { byId.set(v.id, v); added++ }
+  }
+  db.visits = [...byId.values()]
+  const pIds = new Set(db.plan.map((p) => p.id))
+  for (const p of d.plan ?? []) if (p?.id && !pIds.has(p.id)) db.plan.push(p)
+  save()
+  return added
+}
+
+window.addEventListener('online', () => syncNow())
+window.addEventListener('offline', updateBadge)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+setInterval(() => { if (sync.url && !syncing && waiting()) syncNow() }, 60_000)
+setTimeout(() => syncNow(), 1500)
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {})
 render()

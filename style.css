@@ -311,3 +311,16 @@ cite { display: block; font-style: normal; font-size: 12.5px; color: var(--muted
 @keyframes fade { from { opacity: 0; } }
 @keyframes up { from { transform: translateY(40px); opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Google Sheet auto-save */
+.syncbadge { display: block; width: 100%; margin: 12px 0 6px; border: 0; border-radius: 12px; padding: 9px 12px; font-size: 13.5px; font-weight: 600; text-align: left; background: rgba(255, 255, 255, .12); color: #fff; }
+.syncbadge.ok { color: #c9f2d6; }
+.syncbadge.err { background: rgba(255, 196, 196, .2); color: #ffd9dc; }
+.syncbadge.off { color: rgba(255, 255, 255, .8); }
+.syncline { font-weight: 700; margin: 10px 2px; }
+.syncline.ok { color: var(--green); }
+.syncline.wait, .syncline.busy { color: var(--amber); }
+.syncline.err { color: var(--red); }
+.steps { margin: 10px 0 0; padding-left: 22px; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+.steps li { margin-bottom: 8px; }
+.steps code { background: var(--plum-50); padding: 1px 5px; border-radius: 6px; font-size: 13px; word-break: break-all; }
