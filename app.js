@@ -213,6 +213,63 @@ function areasFor(city) {
 }
 const knownCities = () => [...new Set([...db.visits.map((v) => v.shop.city), ...db.plan.map((p) => p.city)].filter(Boolean))]
 
+// ---------- city: typed once, then the default; found from location when possible
+const cityCache = {}
+async function cityFrom(lat, lon) {
+  const k = lat.toFixed(2) + ',' + lon.toFixed(2)
+  if (cityCache[k]) return cityCache[k]
+  const get = (u) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000); return fetch(u, { signal: c.signal }).then((r) => r.json()).finally(() => clearTimeout(t)) }
+  let city = ''
+  try { const d = await get(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`); city = d.city || d.locality || '' } catch {}
+  if (!city) {
+    try {
+      const a = (await get(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=10&accept-language=en`)).address ?? {}
+      city = (a.city || a.town || a.village || a.state_district || '').replace(/\s+(Municipal Corporation|Nagar Nigam)$/i, '')
+    } catch {}
+  }
+  if (!city.trim()) throw new Error('City not found')
+  return (cityCache[k] = city.trim())
+}
+/**
+ * Finds the city from the phone's location. The first time (no city saved yet) this
+ * may show the location prompt; after that it only runs if location is already allowed,
+ * and it never replaces a city that is already in the box: it only offers it.
+ */
+async function autoCity(pos = null) {
+  const s = ui.setup
+  if (!s || !navigator.geolocation) return
+  if (!pos) {
+    let state = 'prompt'
+    try { state = (await navigator.permissions.query({ name: 'geolocation' })).state } catch {}
+    if (state === 'denied' || (state !== 'granted' && db.prefs.city)) return
+  }
+  s.geo = { finding: true }; refreshCityHint()
+  try {
+    const p = pos ?? (await getPos(true))
+    const city = await cityFrom(p.lat, p.lon)
+    if (ui.setup !== s) return
+    s.geo = { city }
+    if (!s.city.trim()) {
+      s.city = city; s.cityAuto = true
+      const el = document.getElementById('scity'); if (el) el.value = city
+    }
+  } catch { if (ui.setup === s) s.geo = null }
+  refreshCityHint()
+}
+function cityHint() {
+  const s = ui.setup
+  if (!s) return ''
+  const g = s.geo
+  const typed = s.city.trim()
+  if (g?.finding) return '📍 Finding your city…'
+  const lines = []
+  if (g?.city && typed && cityKey(g.city) !== cityKey(typed)) lines.push(`📍 You seem to be in <b>${esc(g.city)}</b> · <button class="link" data-act="usecity">Use ${esc(g.city)}</button>`)
+  else if (s.cityAuto && g?.city) lines.push('📍 Found from your location — change it if wrong')
+  if (typed && db.prefs.city && cityKey(typed) !== cityKey(db.prefs.city)) lines.push(`Default city: ${esc(db.prefs.city)} · <button class="link" data-act="defcity">Make ${esc(typed)} my default</button>`)
+  return lines.join('<br>')
+}
+function refreshCityHint() { const h = document.getElementById('city-hint'); if (h) h.innerHTML = cityHint() }
+
 function setup() {
   const s = ui.setup
   const chips = (list, key) => list.map((o) => `<button class="chip ${s[key] === o.v ? 'on' : ''}" data-act="setpick" data-k="${key}" data-v="${o.v}">${esc(o.en)} <small>${esc(o.hi)}</small></button>`).join('')
@@ -232,6 +289,7 @@ function setup() {
       <input id="sarea" class="inp" value="${esc(s.area)}" data-in="setup" data-k="area" list="areas" placeholder="optional" autocomplete="off">
       <datalist id="areas">${areasFor(s.city).map((a) => `<option value="${esc(a)}">`).join('')}</datalist></div>
     </div>
+    <div id="city-hint" class="cityhint">${cityHint()}</div>
     <label class="lbl">Talking to <small>किससे बात · optional</small></label>
     <div class="chips">${chips(RESPONDENTS, 'respondent')}</div>
     <label class="lbl">Owner’s language <small>भाषा · optional</small></label>
@@ -430,13 +488,13 @@ function nearby() {
   </main>`
 }
 
-function getPos() {
+function getPos(quick = false) {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('This phone/browser cannot share location.'))
     navigator.geolocation.getCurrentPosition(
       (p) => res({ lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6) }),
       (e) => rej(new Error(e.code === 1 ? 'Location permission denied. Allow location for this site in your browser settings.' : 'Could not get location. Turn on GPS and try again.')),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+      quick ? { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 } : { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
     )
   })
 }
@@ -713,6 +771,7 @@ function finish() {
 function newVisit(prefill = {}) {
   ui.setup = { type: '', name: '', city: db.prefs.city ?? '', area: '', respondent: '', language: '', lat: null, lon: null, osm: null, planId: null, ...prefill }
   go('setup')
+  autoCity()
 }
 
 const actions = {
@@ -721,14 +780,20 @@ const actions = {
   openvisit: (d) => go('summary', { vid: d.id }),
   setpick: (d) => { ui.setup[d.k] = ui.setup[d.k] === d.v ? '' : d.v; ui.keepScroll = true; render() },
   setloc: async () => {
-    try { const p = await getPos(); Object.assign(ui.setup, p); ui.keepScroll = true; render() } catch (e) { toast(e.message) }
+    try { const p = await getPos(); Object.assign(ui.setup, p); ui.keepScroll = true; render(); autoCity(p) } catch (e) { toast(e.message) }
   },
+  usecity: () => {
+    const s = ui.setup; s.city = s.geo.city; s.cityAuto = true
+    const el = document.getElementById('scity'); if (el) el.value = s.city
+    refreshCityHint()
+  },
+  defcity: () => { db.prefs.city = ui.setup.city.trim(); save(); refreshCityHint(); toast(`${db.prefs.city} is now your default city`) },
   clearloc: () => { ui.setup.lat = ui.setup.lon = null; ui.keepScroll = true; render() },
   startvisit: () => {
     const s = ui.setup
     const err = !s.type ? 'Choose the shop type.' : !s.name.trim() ? 'Enter the shop name.' : ''
     if (err) { document.getElementById('setup-err').textContent = err; return }
-    if (s.city.trim()) db.prefs.city = s.city.trim()
+    if (s.city.trim() && !db.prefs.city) db.prefs.city = s.city.trim()
     const v = {
       id: uid(), createdAt: Date.now(), updatedAt: Date.now(), status: 'in_progress',
       shop: { name: s.name.trim(), type: s.type, city: s.city.trim(), area: s.area.trim(), lat: s.lat, lon: s.lon, osm: s.osm },
@@ -811,7 +876,7 @@ const actions = {
   plansave: () => {
     const f = ui.planForm
     if (!f.name.trim()) return toast('Enter the shop name')
-    if (f.city.trim()) db.prefs.city = f.city.trim()
+    if (f.city.trim() && !db.prefs.city) db.prefs.city = f.city.trim()
     db.plan.push({ id: uid(), name: f.name.trim(), type: f.type || 'other', city: f.city.trim(), area: f.area.trim(), note: f.note.trim(), lat: null, lon: null, osm: null, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
     save(); ui.planForm = { name: '', type: f.type, city: f.city, area: f.area, note: '' }; toast('Added ✓ Add the next one'); render()
   },
@@ -887,7 +952,7 @@ app.addEventListener('input', (e) => {
   const k = el.dataset.in
   if (!k) return
   if (k === 'query') { ui.query = el.value; const pos = el.selectionStart; render(); const s = app.querySelector('.search'); s?.focus(); s?.setSelectionRange(pos, pos); return }
-  if (k === 'setup') { ui.setup[el.dataset.k] = el.value; return }
+  if (k === 'setup') { ui.setup[el.dataset.k] = el.value; if (el.dataset.k === 'city') { ui.setup.cityAuto = false; refreshCityHint() } return }
   if (k === 'plan') { ui.planForm[el.dataset.k] = el.value; return }
   if (k === 'sync') { ui.syncForm[el.dataset.k] = el.value; return }
   const v = getV(); const { q } = currentQ(v)
