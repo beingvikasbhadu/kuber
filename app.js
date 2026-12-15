@@ -919,8 +919,7 @@ const actions = {
     toast('Restoring from Google Sheet…')
     try {
       const d = await sheetCall({ action: 'pull' })
-      const added = mergeIn(d)
-      toast(`Restored ✓ ${added} visit${added === 1 ? '' : 's'} added/updated`); go('home')
+      toast(mergedMsg(mergeIn(d))); go('home')
     } catch (e) { toast('Restore failed: ' + e.message) }
   },
   syncoff: () => {
@@ -982,8 +981,7 @@ app.addEventListener('change', async (e) => {
   try {
     const d = JSON.parse(await e.target.files[0].text())
     if (!['kuber', 'khushi'].includes(d.app) || !Array.isArray(d.visits)) throw new Error('Not a Kuber backup file')
-    const added = mergeIn(d)
-    toast(`Restored ✓ ${added} visit${added === 1 ? '' : 's'} added/updated`); go('home')
+    toast(mergedMsg(mergeIn(d))); go('home')
   } catch (err) { toast('Restore failed: ' + err.message) }
 })
 
@@ -1150,10 +1148,12 @@ function mergeIn(d) {
   }
   db.visits = [...byId.values()]
   const pIds = new Set(db.plan.map((p) => p.id))
-  for (const p of d.plan ?? []) if (p?.id && !pIds.has(p.id)) db.plan.push(p)
+  let plans = 0
+  for (const p of d.plan ?? []) if (p?.id && !pIds.has(p.id)) { db.plan.push(p); plans++ }
   save()
-  return added
+  return { added, plans }
 }
+const mergedMsg = ({ added, plans }) => `Restored ✓ ${added} visit${added === 1 ? '' : 's'}${plans ? ` + ${plans} planned shop${plans === 1 ? '' : 's'}` : ''}`
 
 window.addEventListener('online', () => syncNow())
 window.addEventListener('offline', updateBadge)
