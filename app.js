@@ -16,7 +16,7 @@ function load() {
 }
 let db = load()
 const SYNC_KEY = 'kuber.sync'
-const SYNC0 = { url: '', key: '', name: '', sent: {}, deleted: [], planSent: '', last: 0, err: '' }
+const SYNC0 = { url: '', key: '', name: '', sent: {}, deleted: [], planSent: {}, planDeleted: [], last: 0, err: '' }
 let sync = { ...SYNC0 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)) } catch { toast('⚠️ Could not save — please export a backup now') }
@@ -24,6 +24,7 @@ function save() {
 }
 navigator.storage?.persist?.().catch(() => {})
 try { sync = { ...SYNC0, ...JSON.parse(localStorage.getItem(SYNC_KEY)) } } catch {}
+if (typeof sync.planSent !== 'object' || !sync.planSent) sync.planSent = {}
 
 const ui = {
   screen: 'home', vid: null, sheet: null, noteOpen: false, advancing: false,
@@ -605,7 +606,7 @@ function data() {
 }
 
 function csvHeader() {
-  const cols = ['Visit ID', 'Date', 'Status', 'Ended because', 'Shop', 'Type', 'Area', 'Latitude', 'Longitude', 'Talked to', 'Language', 'Mode', 'Priority', 'Score', 'Need', 'Fit', 'Ready', 'Why']
+  const cols = ['Visit ID', 'Date', 'Visited by', 'Status', 'Ended because', 'Shop', 'Type', 'Area', 'Latitude', 'Longitude', 'Talked to', 'Language', 'Mode', 'Priority', 'Score', 'Need', 'Fit', 'Ready', 'Why']
   for (const q of QUESTIONS) {
     if (q.type === 'grid') q.items.filter((it) => it.v !== 'none').forEach((it) => cols.push(`${q.id}.${it.v} — ${it.en}`))
     else cols.push(`${q.id} — ${q.en}`)
@@ -616,7 +617,7 @@ function csvHeader() {
 const sheetDate = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 function csvRow(v, dateFmt = (ts) => new Date(ts).toLocaleString('en-IN')) {
   const c = ctxOf(v)
-  const r = [v.id, dateFmt(v.createdAt), v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
+  const r = [v.id, dateFmt(v.createdAt), v.by || db.prefs.by || '', v.status, v.endReason ?? '', v.shop.name, typeOf(v.shop.type).en, v.shop.area ?? '', v.shop.lat ?? '', v.shop.lon ?? '',
     RESPONDENTS.find((x) => x.v === v.respondent)?.en ?? '', LANGS.find((x) => x.v === v.language)?.en ?? '', c.mode]
   const sc = scoreOf(v)
   r.push(sc ? sc.label : '', sc?.total ?? '', sc?.need ?? '', sc?.fit ?? '', sc?.ready ?? '', sc?.why.join('; ') ?? '')
@@ -717,7 +718,7 @@ const actions = {
       id: uid(), createdAt: Date.now(), updatedAt: Date.now(), status: 'in_progress',
       shop: { name: s.name.trim(), type: s.type, area: s.area.trim(), lat: s.lat, lon: s.lon, osm: s.osm },
       respondent: s.respondent, language: s.language, primary: s.language === 'english' ? 'en' : 'hi',
-      answers: {}, cur: 'open_status', planId: s.planId,
+      answers: {}, cur: 'open_status', planId: s.planId, by: db.prefs.by ?? '',
     }
     db.visits.push(v)
     save()
@@ -786,7 +787,7 @@ const actions = {
   nstart: (d) => { const p = ui.near.list.find((x) => x.osm === d.osm); newVisit({ name: p.name, type: p.type === 'other' ? '' : p.type, lat: p.lat, lon: p.lon, osm: p.osm }) },
   nplan: (d) => {
     const p = ui.near.list.find((x) => x.osm === d.osm)
-    db.plan.push({ id: uid(), name: p.name, type: p.type, area: '', note: '', lat: p.lat, lon: p.lon, osm: p.osm, done: false, createdAt: Date.now() })
+    db.plan.push({ id: uid(), name: p.name, type: p.type, area: '', note: '', lat: p.lat, lon: p.lon, osm: p.osm, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
     save(); toast('Added to your to-visit list'); ui.keepScroll = true; render()
   },
   planadd: () => { ui.planForm = { name: '', type: '', area: '', note: '' }; render() },
@@ -795,11 +796,15 @@ const actions = {
   plansave: () => {
     const f = ui.planForm
     if (!f.name.trim()) return toast('Enter the shop name')
-    db.plan.push({ id: uid(), name: f.name.trim(), type: f.type || 'other', area: f.area.trim(), note: f.note.trim(), lat: null, lon: null, osm: null, done: false, createdAt: Date.now() })
+    db.plan.push({ id: uid(), name: f.name.trim(), type: f.type || 'other', area: f.area.trim(), note: f.note.trim(), lat: null, lon: null, osm: null, done: false, createdAt: Date.now(), by: db.prefs.by ?? '' })
     save(); ui.planForm = { name: '', type: f.type, area: f.area, note: '' }; toast('Added ✓ Add the next one'); render()
   },
   pstart: (d) => { const p = db.plan.find((x) => x.id === d.id); newVisit({ name: p.name, type: p.type === 'other' ? '' : p.type, area: p.area, lat: p.lat, lon: p.lon, osm: p.osm, planId: p.id }) },
-  pdel: (d) => { db.plan = db.plan.filter((x) => x.id !== d.id); save(); ui.keepScroll = true; render() },
+  pdel: (d) => {
+    db.plan = db.plan.filter((x) => x.id !== d.id)
+    if (sync.planSent[d.id]) { sync.planDeleted.push(d.id); delete sync.planSent[d.id]; saveSync() }
+    save(); ui.keepScroll = true; render()
+  },
   csv: () => download(new Blob([csvText()], { type: 'text/csv;charset=utf-8' }), `kuber-visits-${stamp()}.csv`),
   sharecsv: async () => {
     const file = new File([csvText()], `kuber-visits-${stamp()}.csv`, { type: 'text/csv' })
@@ -810,13 +815,18 @@ const actions = {
   import: () => document.getElementById('importfile').click(),
   syncconnect: async () => {
     const f = ui.syncForm
-    const url = f.url.trim(), key = f.key.trim()
-    const err = !/^https?:\/\/\S+\/exec(\?.*)?$/.test(url) ? 'Paste the Web app link — it ends with /exec' : !key ? 'Enter the secret word from the script' : ''
+    const url = f.url.trim(), key = f.key.trim(), by = f.by.trim()
+    const err = !by ? 'Enter your name — it shows who visited each shop' : !/^https?:\/\/\S+\/exec(\?.*)?$/.test(url) ? 'Paste the Web app link — it ends with /exec' : !key ? 'Enter the secret word from the script' : ''
     if (err) { f.err = err; ui.keepScroll = true; return render() }
     f.err = ''; f.busy = true; ui.keepScroll = true; render()
     try {
       const r = await sheetCall({ action: 'ping' }, { url, key })
-      Object.assign(sync, { url, key, sent: {}, planSent: '', deleted: [], err: '', last: 0, name: r.sheet ?? '' })
+      if (!(r.version >= 2)) throw new Error('The sheet has an old Kuber script. Paste the new script and deploy a new version.')
+      db.prefs.by = by
+      for (const v of db.visits) v.by ||= by
+      for (const p of db.plan) p.by ||= by
+      save()
+      Object.assign(sync, { url, key, sent: {}, planSent: {}, deleted: [], planDeleted: [], err: '', last: 0, name: r.sheet ?? '' })
       saveSync(); ui.syncForm = null
       toast(`Connected to “${r.sheet}” ✓ Saving your visits…`)
       go('data'); syncNow(true)
@@ -835,6 +845,11 @@ const actions = {
   syncoff: () => {
     if (!confirm('Turn off auto-save? Visits already in the sheet stay there.')) return
     sync = { ...SYNC0 }; saveSync(); ui.keepScroll = true; render()
+  },
+  syncname: () => {
+    const n = prompt('Your name (shows in the “Visited by” column)', db.prefs.by ?? '')
+    if (n == null || !n.trim()) return
+    db.prefs.by = n.trim(); save(); ui.keepScroll = true; render()
   },
   synchelp: () => { ui.syncHelp = !ui.syncHelp; ui.keepScroll = true; render() },
   wipe: () => {
@@ -908,15 +923,19 @@ window.addEventListener('storage', (e) => {
 // copied to the user's own Google Sheet (see sheet-script.gs). A visit counts as
 // "waiting" until the sheet has the exact version that is on the phone.
 function loadSync() {
-  try { return { ...SYNC0, ...JSON.parse(localStorage.getItem(SYNC_KEY)) } } catch { return { ...SYNC0 } }
+  let s
+  try { s = { ...SYNC0, ...JSON.parse(localStorage.getItem(SYNC_KEY)) } } catch { s = { ...SYNC0 } }
+  if (typeof s.planSent !== 'object' || !s.planSent) s.planSent = {}
+  return s
 }
 function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)) } catch {} }
 
 const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 0).toString(36) }
 const visitHash = (v) => hashOf(JSON.stringify(v))
-const PLAN_HEAD = ['Plan ID', 'Shop', 'Type', 'Area', 'Note', 'Visited', 'Added on', 'Latitude', 'Longitude', 'Raw data (do not edit)']
-const planHash = () => hashOf(JSON.stringify(db.plan))
-const waiting = () => db.visits.filter((v) => sync.sent[v.id] !== visitHash(v)).length + sync.deleted.length + (planHash() !== sync.planSent && db.plan.length ? 1 : 0)
+const PLAN_HEAD = ['Plan ID', 'Shop', 'Type', 'Area', 'Note', 'Status', 'Added by', 'Added on', 'Latitude', 'Longitude']
+const planSheetRow = (p) => [p.id, p.name, typeOf(p.type).en, p.area ?? '', p.note ?? '', p.done ? 'Visited' : '', p.by || db.prefs.by || '', sheetDate(p.createdAt), p.lat ?? '', p.lon ?? '']
+const plansToSend = () => db.plan.filter((p) => sync.planSent[p.id] !== visitHash(p))
+const waiting = () => db.visits.filter((v) => sync.sent[v.id] !== visitHash(v)).length + sync.deleted.length + plansToSend().length + sync.planDeleted.length
 
 async function sheetCall(body, to = sync) {
   const ctrl = new AbortController()
@@ -948,9 +967,9 @@ async function syncNow(manual = false) {
   try {
     for (let round = 0; round < 50; round++) {
       const todo = db.visits.filter((v) => sync.sent[v.id] !== visitHash(v))
-      const ph = planHash()
-      const needPlan = ph !== sync.planSent
-      if (!todo.length && !sync.deleted.length && !needPlan) break
+      const plans = plansToSend().slice(0, 40).map((p) => ({ p, h: visitHash(p) }))
+      const planDeleted = [...sync.planDeleted]
+      if (!todo.length && !sync.deleted.length && !plans.length && !planDeleted.length) break
       const batch = todo.slice(0, 15).map((v) => ({ v, h: visitHash(v) }))
       const deleted = [...sync.deleted]
       await sheetCall({
@@ -958,11 +977,12 @@ async function syncNow(manual = false) {
         header: csvHeader(),
         visits: batch.map(({ v }) => ({ id: v.id, row: csvRow(v, sheetDate), raw: JSON.stringify(v) })),
         deleted,
-        plan: needPlan ? { header: PLAN_HEAD, rows: db.plan.map((p) => [p.id, p.name, typeOf(p.type).en, p.area ?? '', p.note ?? '', p.done ? 'Yes' : '', sheetDate(p.createdAt), p.lat ?? '', p.lon ?? '', JSON.stringify(p)]) } : null,
+        plan: plans.length || planDeleted.length ? { header: PLAN_HEAD, items: plans.map(({ p }) => ({ id: p.id, row: planSheetRow(p), raw: JSON.stringify(p) })), deleted: planDeleted } : null,
       })
       for (const { v, h } of batch) sync.sent[v.id] = h
       sync.deleted = sync.deleted.filter((id) => !deleted.includes(id))
-      if (needPlan) sync.planSent = ph
+      for (const { p, h } of plans) sync.planSent[p.id] = h
+      sync.planDeleted = sync.planDeleted.filter((id) => !planDeleted.includes(id))
       sync.last = Date.now(); sync.err = ''
       saveSync()
     }
@@ -1005,6 +1025,7 @@ function syncCard() {
     return `<section class="card">
       <h3>☁️ Auto-save to Google Sheet <span class="pill green">On</span></h3>
       <p class="hint">Saving to “${esc(sync.name || 'your sheet')}”. Every change is copied a few seconds after you make it, whenever there is internet.</p>
+      <p class="hint">Visits from this phone are marked <b>${esc(db.prefs.by || '—')}</b> · <button class="link" data-act="syncname">change</button></p>
       <p class="syncline ${s.cls}">${esc(s.text.replace(' · tap to see why', ''))}</p>
       ${sync.err && waiting() ? `<p class="hint warn">Last try: ${esc(sync.err)}</p>` : ''}
       <div class="stack">
@@ -1014,10 +1035,12 @@ function syncCard() {
       <button class="link" data-act="syncoff">Turn off auto-save</button>
     </section>`
   }
-  const f = (ui.syncForm ??= { url: '', key: '', err: '', busy: false })
+  const f = (ui.syncForm ??= { url: '', key: '', by: db.prefs.by ?? '', err: '', busy: false })
   return `<section class="card">
     <h3>☁️ Auto-save to Google Sheet</h3>
     <p class="hint">Every visit gets copied to your own Google Sheet whenever there is internet. If you lose the phone, your data is safe.</p>
+    <label class="lbl">Your name <small>shows who visited each shop</small></label>
+    <input class="inp" type="text" placeholder="e.g. Vikas" value="${esc(f.by)}" data-in="sync" data-k="by" autocomplete="name">
     <label class="lbl">Web app link</label>
     <input class="inp" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(f.url)}" data-in="sync" data-k="url" autocomplete="off">
     <label class="lbl">Secret word</label>
@@ -1031,6 +1054,7 @@ function syncCard() {
       <li>Change <code>PUT-YOUR-SECRET-WORD-HERE</code> to your own secret word. Click 💾 Save.</li>
       <li><b>Deploy → New deployment</b> → ⚙️ <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy, then allow access.</li>
       <li>Copy the <b>Web app</b> link (ends in /exec), send it to your phone, paste it above with the secret word.</li>
+      <li>Friends helping you use the <b>same link and secret word</b> on their phones, each with their own name.</li>
     </ol>` : ''}
   </section>`
 }

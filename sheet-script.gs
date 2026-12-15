@@ -9,13 +9,18 @@
  * Tabs it keeps:
  *   Visits    one row per visit, updated in place when the visit changes.
  *             You may add your own columns; Kuber never overwrites them.
- *   To-visit  your planned shops, rewritten on every save.
+ *   To-visit  planned shops from every phone, one row each.
+ *
+ * Several phones (you and friends) can use the same link and secret word.
+ * Each visit has a "Visited by" column with the name set on that phone.
  */
 const SECRET = 'PUT-YOUR-SECRET-WORD-HERE'
 
 const VISITS = 'Visits'
 const PLAN = 'To-visit'
 const ID = 'Visit ID'
+const PLAN_ID = 'Plan ID'
+const VERSION = 2
 const STATUS = 'Status'
 const SAVED = 'Last saved'
 const RAW = 'Raw data (do not edit)'
@@ -29,7 +34,7 @@ function doPost(e) {
   lock.waitLock(25000)
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet()
-    if (req.action === 'ping') return reply({ ok: true, sheet: ss.getName() })
+    if (req.action === 'ping') return reply({ ok: true, sheet: ss.getName(), version: VERSION })
     if (req.action === 'push') return reply(push(ss, req))
     if (req.action === 'pull') return reply(pull(ss))
     return reply({ ok: false, error: 'Unknown action' })
@@ -43,22 +48,32 @@ function doGet() {
 }
 
 function push(ss, req) {
-  const sh = tab(ss, VISITS)
-  const head = ensureHeader(sh, (req.header || [ID]).concat([SAVED, RAW]))
+  upsert(tab(ss, VISITS), ID, req.header || [ID], req.visits || [], req.deleted || [], STATUS, 'deleted on phone')
+  if (req.plan) upsert(tab(ss, PLAN), PLAN_ID, req.plan.header, req.plan.items || [], req.plan.deleted || [], STATUS, 'removed')
+  return { ok: true, saved: (req.visits || []).length }
+}
+
+/**
+ * Adds or updates one row per item, matched by its ID column. Several phones can
+ * save into the same tab: each only touches its own rows, and columns the user
+ * added by hand are kept.
+ */
+function upsert(sh, idName, header, items, deleted, statusName, mark) {
+  const head = ensureHeader(sh, header.concat([SAVED, RAW]))
   const col = {}
   head.forEach(function (h, i) { col[h] = i })
 
   const last = sh.getLastRow()
   const data = last > 1 ? sh.getRange(2, 1, last - 1, head.length).getValues() : []
   const rowOf = {}
-  data.forEach(function (r, i) { if (r[col[ID]] !== '') rowOf[String(r[col[ID]])] = i })
+  data.forEach(function (r, i) { if (r[col[idName]] !== '') rowOf[String(r[col[idName]])] = i })
 
   const now = new Date()
   const fresh = []
-  ;(req.visits || []).forEach(function (v) {
+  items.forEach(function (v) {
     const i = rowOf[v.id]
     const row = i == null ? head.map(function () { return '' }) : data[i].slice()
-    req.header.forEach(function (h, j) { row[col[h]] = safe(v.row[j]) })
+    header.forEach(function (h, j) { row[col[h]] = safe(v.row[j]) })
     row[col[SAVED]] = now
     row[col[RAW]] = v.raw
     if (i == null) { rowOf[v.id] = data.length + fresh.length; fresh.push(row) }
@@ -66,48 +81,29 @@ function push(ss, req) {
   })
   if (fresh.length) sh.getRange(data.length + 2, 1, fresh.length, head.length).setValues(fresh)
 
-  ;(req.deleted || []).forEach(function (id) {
+  deleted.forEach(function (id) {
     const i = rowOf[id]
-    if (i != null && i < data.length) sh.getRange(i + 2, col[STATUS] + 1).setValue('deleted on phone')
+    if (i != null && i < data.length && col[statusName] != null) sh.getRange(i + 2, col[statusName] + 1).setValue(mark)
   })
-
-  if (req.plan) {
-    const p = tab(ss, PLAN)
-    p.clearContents()
-    const rows = [req.plan.header].concat(req.plan.rows.map(function (r) { return r.map(safe) }))
-    p.getRange(1, 1, rows.length, rows[0].length).setValues(rows)
-    p.setFrozenRows(1)
-    p.getRange(1, 1, 1, rows[0].length).setFontWeight('bold')
-  }
-  return { ok: true, saved: (req.visits || []).length }
 }
 
 function pull(ss) {
-  const visits = []
-  const sh = ss.getSheetByName(VISITS)
-  if (sh && sh.getLastRow() > 1) {
-    const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String)
-    const c = head.indexOf(RAW)
-    const st = head.indexOf(STATUS)
-    if (c >= 0) {
-      sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues().forEach(function (r) {
-        if (st >= 0 && r[st] === 'deleted on phone') return
-        try { if (r[c]) visits.push(JSON.parse(r[c])) } catch (err) {}
-      })
-    }
-  }
-  const plan = []
-  const p = ss.getSheetByName(PLAN)
-  if (p && p.getLastRow() > 1) {
-    const head = p.getRange(1, 1, 1, p.getLastColumn()).getValues()[0].map(String)
-    const c = head.indexOf(RAW)
-    if (c >= 0) {
-      p.getRange(2, c + 1, p.getLastRow() - 1, 1).getValues().forEach(function (r) {
-        try { if (r[0]) plan.push(JSON.parse(r[0])) } catch (err) {}
-      })
-    }
-  }
-  return { ok: true, visits: visits, plan: plan }
+  return { ok: true, visits: readRaw(ss, VISITS, 'deleted on phone'), plan: readRaw(ss, PLAN, 'removed') }
+}
+
+function readRaw(ss, name, mark) {
+  const out = []
+  const sh = ss.getSheetByName(name)
+  if (!sh || sh.getLastRow() < 2) return out
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String)
+  const c = head.indexOf(RAW)
+  const st = head.indexOf(STATUS)
+  if (c < 0) return out
+  sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues().forEach(function (r) {
+    if (st >= 0 && r[st] === mark) return
+    try { if (r[c]) out.push(JSON.parse(r[c])) } catch (err) {}
+  })
+  return out
 }
 
 function tab(ss, name) {
